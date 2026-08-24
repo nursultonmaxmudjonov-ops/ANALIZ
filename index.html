@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Realistic Thermal & Cyber Mesh - MaTrIx</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 font-mono select-none">
+
+  <div class="max-w-4xl w-full bg-slate-900/90 rounded-2xl p-6 shadow-2xl border border-cyan-500/30 relative">
+    
+    <!-- Header -->
+    <div class="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
+      <div class="flex items-center gap-2">
+        <span class="w-3 h-3 rounded-full bg-red-500 animate-ping"></span>
+        <h1 class="text-lg font-bold tracking-wider text-cyan-400">REALISTIC_INFRARED_SCANNER</h1>
+      </div>
+      <div class="text-xs bg-slate-800 text-cyan-400 border border-slate-700 px-3 py-1 rounded-md">
+        STATUS: <span id="systemStatus" class="text-yellow-400">MODEL YUKLANMOQDA...</span>
+      </div>
+    </div>
+
+    <!-- Display Area -->
+    <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-700">
+      <video id="video" class="hidden" autoplay playsinline muted></video>
+      <canvas id="thermalCanvas" class="w-full h-full object-cover"></canvas>
+
+      <!-- Thermal Scale Bar -->
+      <div class="absolute right-3 top-3 bottom-3 w-3 rounded overflow-hidden flex flex-col border border-white/20 z-10">
+        <div class="h-1/5 bg-white"></div>
+        <div class="h-1/5 bg-yellow-400"></div>
+        <div class="h-1/5 bg-red-600"></div>
+        <div class="h-1/5 bg-purple-900"></div>
+        <div class="h-1/5 bg-black"></div>
+      </div>
+
+      <!-- BURCHAKDAGI MA'LUMOT PANELI -->
+      <div id="infoPanel" class="absolute top-4 left-4 bg-slate-950/85 backdrop-blur-md border border-cyan-500/40 p-4 rounded-xl z-20 w-64 shadow-xl hidden">
+        <div class="text-xs font-bold text-cyan-400 border-b border-cyan-500/30 pb-2 mb-2 flex justify-between items-center">
+          <span>REALTIME MESH ANALIZ</span>
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        </div>
+        
+        <div class="space-y-1.5 text-xs">
+          <div class="flex justify-between">
+            <span class="text-slate-400">FOYDALANUVCHI:</span>
+            <span class="text-cyan-300 font-bold">MaTrIx</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">SKANERLASH:</span>
+            <span id="pScan" class="text-emerald-400 font-bold">KUTILMOQDA</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">MESH NUQTALARI:</span>
+            <span id="pPoints" class="text-cyan-400 font-bold">68 PTS</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">HARORAT:</span>
+            <span class="text-red-400 font-bold">36.6°C</span>
+          </div>
+          <div class="flex justify-between border-t border-slate-800 pt-1.5 mt-2">
+            <span class="text-slate-400">FPS:</span>
+            <span id="pFps" class="text-purple-400 font-bold">--</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Control Button -->
+    <button id="startBtn" disabled onclick="startSystem()" class="mt-4 w-full py-3.5 bg-slate-800 text-slate-500 font-bold rounded-xl shadow-lg cursor-not-allowed transition">
+      AI MODELLARI YUKLANMOQDA...
+    </button>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('thermalCanvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    
+    const systemStatus = document.getElementById('systemStatus');
+    const startBtn = document.getElementById('startBtn');
+    const infoPanel = document.getElementById('infoPanel');
+
+    const pScan = document.getElementById('pScan');
+    const pFps = document.getElementById('pFps');
+
+    let aiLoaded = false;
+    let lastFrameTime = performance.now();
+    let currentDetections = null;
+
+    // Realistik Termal LUT (Ironbow Spectrum)
+    const lut = new Uint8ClampedArray(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      let r = 0, g = 0, b = 0;
+      if (i < 32) { b = i * 8; } 
+      else if (i < 96) { b = 255; r = (i - 32) * 4; } 
+      else if (i < 160) { r = 255; b = 255 - (i - 96) * 4; g = (i - 96) * 2; } 
+      else if (i < 224) { r = 255; g = 128 + (i - 160) * 2; } 
+      else { r = 255; g = 255; b = (i - 224) * 16; }
+      lut[i * 3] = r; lut[i * 3 + 1] = g; lut[i * 3 + 2] = b;
+    }
+
+    // AI yuklash
+    window.onload = async () => {
+      try {
+        const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+
+        aiLoaded = true;
+        systemStatus.innerText = "TAYYOR";
+        systemStatus.className = "text-emerald-400";
+        
+        startBtn.disabled = false;
+        startBtn.innerText = "SKANERLASHNI BOSHLASH";
+        startBtn.className = "mt-4 w-full py-3.5 bg-cyan-600 hover:bg-cyan-500 font-bold rounded-xl shadow-lg text-white active:scale-95 cursor-pointer";
+      } catch (err) {
+        systemStatus.innerText = "XATOLIK";
+        systemStatus.className = "text-red-500";
+      }
+    };
+
+    async function startSystem() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+        video.srcObject = stream;
+        startBtn.classList.add('hidden');
+        infoPanel.classList.remove('hidden');
+
+        video.onloadedmetadata = () => {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+
+          setInterval(runFaceAI, 80);
+          renderLoop();
+        };
+      } catch (err) {
+        alert("Kameraga ruxsat berilmadi!");
+      }
+    }
+
+    async function runFaceAI() {
+      if (video.readyState === 4 && aiLoaded) {
+        const detection = await faceapi.detectSingleFace(
+          video, 
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 })
+        ).withFaceLandmarks();
+
+        if (detection) {
+          currentDetections = detection;
+          pScan.innerText = "FAOL";
+          pScan.className = "text-emerald-400 font-bold";
+        } else {
+          currentDetections = null;
+          pScan.innerText = "TOPILMADI";
+          pScan.className = "text-red-400 font-bold";
+        }
+      }
+    }
+
+    // Yuz nuqtalarini to'r (Mesh) qilib ulash funksiyasi
+    function drawCyberMesh(positions) {
+      ctx.strokeStyle = 'rgba(0, 255, 204, 0.4)';
+      ctx.lineWidth = 0.8;
+
+      // Nuqtalarni o'zaro chiziqlar bilan bog'lash (Triangulyatsiya)
+      for (let i = 0; i < positions.length; i++) {
+        for (let j = i + 1; j < positions.length; j++) {
+          const dist = Math.hypot(positions[i].x - positions[j].x, positions[i].y - positions[j].y);
+          if (dist < 35) { 
+            ctx.beginPath();
+            ctx.moveTo(positions[i].x, positions[i].y);
+            ctx.lineTo(positions[j].x, positions[j].y);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Asosiy tugun nuqtalarini chizish
+      ctx.fillStyle = '#00ffcc';
+      positions.forEach(pt => {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function renderLoop() {
+      const now = performance.now();
+      const fps = Math.round(1000 / (now - lastFrameTime));
+      lastFrameTime = now;
+      pFps.innerText = `${fps} FPS`;
+
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = imgData.data;
+
+      // Realistik Termal effekt (High-contrast Ironbow)
+      for (let i = 0; i < data.length; i += 4) {
+        let v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        v = Math.min(255, Math.max(0, (v - 15) * 1.4)); // Kontrastni oshirish
+        const index = Math.floor(v) * 3;
+
+        data[i]     = lut[index];
+        data[i + 1] = lut[index + 1];
+        data[i + 2] = lut[index + 2];
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+
+      // Kiber to'rni yuz ustiga chizish
+      if (currentDetections) {
+        drawCyberMesh(currentDetections.landmarks.positions);
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+  </script>
+</body>
+</html>
